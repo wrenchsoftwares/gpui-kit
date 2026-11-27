@@ -14,18 +14,26 @@ pub(crate) enum CharType {
 
 /// Implementation based on <https://github.com/zed-industries/zed/blob/main/crates/gpui/src/text_system/line_wrapper.rs>
 fn is_word_char(c: char) -> bool {
-    matches!(c, '_')
-        // ASCII alphanumeric characters, for English, numbers: `Hello123`, etc.
+    // Explicit scripts rather than char::is_alphanumeric: CJK is intentionally
+    // one character per word here. RTL scripts must connect so double-click
+    // selects a whole Arabic/Hebrew word instead of a single letter.
+    c == '_'
         || c.is_ascii_alphanumeric()
-        // Latin script in Unicode for French, German, Spanish, etc.
-        || matches!(c, '\u{00C0}'..='\u{00FF}')
-        || matches!(c, '\u{0100}'..='\u{017F}')
-        || matches!(c, '\u{0180}'..='\u{024F}')
-        // Cyrillic for Russian, Ukrainian, etc.
-        || matches!(c, '\u{0400}'..='\u{04FF}')
-        // Vietnamese
-        || matches!(c, '\u{1E00}'..='\u{1EFF}')
-        || matches!(c, '\u{0300}'..='\u{036F}')
+        || matches!(
+            c,
+            '\u{00C0}'..='\u{024F}'
+                | '\u{0300}'..='\u{036F}'
+                | '\u{0400}'..='\u{04FF}'
+                | '\u{0590}'..='\u{05FF}'
+                | '\u{0600}'..='\u{06FF}'
+                | '\u{0700}'..='\u{074F}'
+                | '\u{0750}'..='\u{077F}'
+                | '\u{0780}'..='\u{07BF}'
+                | '\u{08A0}'..='\u{08FF}'
+                | '\u{1E00}'..='\u{1EFF}'
+                | '\u{FB1D}'..='\u{FDFF}'
+                | '\u{FE70}'..='\u{FEFF}'
+        )
 }
 
 impl From<char> for CharType {
