@@ -105,6 +105,10 @@ pub struct VisualMap {
     /// UAX #9 embedding level per byte of the shaped text, when the caller
     /// supplied the text ([`Self::with_levels`]). Odd = right-to-left.
     levels: Option<Vec<u8>>,
+    /// Paragraph base direction. The caret at the two ends of a line belongs
+    /// to the paragraph, not to whichever run happens to sit at that end: in
+    /// an RTL paragraph ending in digits, the logical end is the visual LEFT.
+    base_rtl: bool,
 }
 
 impl VisualMap {
@@ -117,13 +121,16 @@ impl VisualMap {
         glyphs.sort_by(|a, b| a.x.total_cmp(&b.x));
         let mut by_logical: Vec<usize> = (0..glyphs.len()).collect();
         by_logical.sort_by_key(|&i| glyphs[i].index);
-        Self {
+        let mut map = Self {
             glyphs,
             by_logical,
             width,
             len,
             levels: None,
-        }
+            base_rtl: false,
+        };
+        map.base_rtl = map.starts_rtl();
+        map
     }
 
     /// Attach the text these glyphs were shaped from, so glyph direction comes
@@ -159,6 +166,10 @@ impl VisualMap {
         };
         let info = BidiInfo::new(text, base);
         self.levels = Some(info.levels.iter().map(|l| l.number()).collect());
+        self.base_rtl = info
+            .paragraphs
+            .first()
+            .is_some_and(|p| p.level.is_rtl());
     }
 
     /// Visual glyph boxes with their logical offsets, for caret geometry.
@@ -295,6 +306,14 @@ impl VisualMap {
         if offset >= self.len {
             return self.trailing_edge();
         }
+        // An IME commit can leave the caret at a byte *inside* a multi-byte
+        // cluster (e.g. offset 1 of a 2-byte Arabic letter). That is not a
+        // caret boundary: snap forward to the end of the cluster so the caret
+        // lands after the character instead of back on its right edge.
+        let offset = self.snap_to_cluster_end(offset);
+        if offset >= self.len {
+            return self.trailing_edge();
+        }
         // The glyph this offset falls inside: the last one whose logical index
         // is <= offset. Several glyphs can share an index (a ligature or a
         // combining sequence); the first of those owns the caret.
@@ -365,6 +384,20 @@ impl VisualMap {
     }
 
     // --- internals ---
+
+    /// Move an offset that sits inside a multi-byte glyph cluster to that
+    /// cluster's end. Byte boundaries inside an Arabic letter are not caret
+    /// positions; leaving one there puts the caret on the wrong visual edge.
+    fn snap_to_cluster_end(&self, offset: usize) -> usize {
+        if let Some(gi) = self.glyph_at_logical(offset) {
+            let start = self.glyphs[gi].index;
+            let end = self.next_logical_offset(start);
+            if offset > start && offset < end {
+                return end;
+            }
+        }
+        offset
+    }
 
     /// The entry in `glyphs` that owns logical `offset`: the last glyph whose
     /// index is <= offset, preferring the first of a group sharing an index.
@@ -497,15 +530,16 @@ impl VisualMap {
             .map_or(self.len, |&i| self.glyphs[i].index)
     }
 
-    /// x where reading starts: 0 for a line beginning LTR, the width for one
-    /// beginning RTL.
+    /// x where reading starts: 0 for an LTR paragraph, the width for RTL.
     fn leading_edge(&self) -> f32 {
-        if self.starts_rtl() { self.width } else { 0.0 }
+        if self.base_rtl { self.width } else { 0.0 }
     }
 
     /// x where reading ends — the opposite of [`Self::leading_edge`].
+    /// This is a paragraph property: an RTL paragraph that ends in LTR digits
+    /// still ends at x = 0.
     fn trailing_edge(&self) -> f32 {
-        if self.ends_rtl() { 0.0 } else { self.width }
+        if self.base_rtl { 0.0 } else { self.width }
     }
 
     /// Whether the logically-first glyph sits at the right — an RTL line.
@@ -513,10 +547,6 @@ impl VisualMap {
         self.by_logical.first().is_some_and(|&i| self.is_rtl_at(i))
     }
 
-    /// Whether the logically-last glyph belongs to an RTL run.
-    fn ends_rtl(&self) -> bool {
-        self.by_logical.last().is_some_and(|&i| self.is_rtl_at(i))
-    }
 }
 
 pub mod shaped;
@@ -848,6 +878,42 @@ mod tests {
         // A plain LTR position has a single caret.
         assert_eq!(m.carets(1).len(), 1);
         assert_eq!(m.carets(1)[0].direction, TextDirection::Ltr);
+    }
+
+    #[test]
+    fn arabic_paragraph_ending_in_digits_keeps_caret_at_the_visual_left() {
+        // "مرحبا 2026": Arabic runs right-to-left, the trailing digits form
+        // an embedded LTR run to its left. The caret after the digits (the
+        // logical end) must sit at x = 0, not back at the right edge.
+        let text = "مرحبا 2026";
+        let glyphs = [
+            Glyph { index: 11, x: 0.0 },
+            Glyph { index: 12, x: 10.0 },
+            Glyph { index: 13, x: 20.0 },
+            Glyph { index: 14, x: 30.0 },
+            Glyph { index: 8, x: 40.0 },
+            Glyph { index: 6, x: 50.0 },
+            Glyph { index: 4, x: 60.0 },
+            Glyph { index: 2, x: 70.0 },
+            Glyph { index: 0, x: 80.0 },
+        ];
+        let m = VisualMap::from_glyphs(glyphs, 90.0, text.len()).with_levels(text);
+        assert_eq!(m.x_for_index(0), 90.0, "caret before the Arabic sits at the right");
+        assert_eq!(m.x_for_index(text.len()), 0.0, "caret after the digits sits at the left");
+    }
+
+    #[test]
+    fn a_single_arabic_letter_has_carets_on_both_visual_edges() {
+        let text = "م";
+        let m = VisualMap::from_glyphs([Glyph { index: 0, x: 0.0 }], 10.0, text.len())
+            .with_levels(text);
+        assert_eq!(m.x_for_index(0), 10.0, "before the letter: right edge");
+        assert_eq!(m.x_for_index(text.len()), 0.0, "after the letter: left edge");
+        assert_eq!(
+            m.x_for_index(1),
+            0.0,
+            "a byte inside the 2-byte letter resolves to its trailing edge"
+        );
     }
 
     #[test]
