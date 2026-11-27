@@ -889,6 +889,32 @@ mod tests {
     }
 
     #[test]
+    fn clicks_inside_a_latin_run_embedded_in_arabic_map_into_that_run() {
+        // "تجربة العربية english": the LTR word is visually on the left.
+        let text = "تجربة العربية english";
+        let glyphs = (0..7)
+            .map(|k| Glyph {
+                index: 26 + k,
+                x: k as f32 * 8.0,
+            })
+            .chain(
+                // Arabic glyphs, logical indices descending as x rises.
+                (0..12).map(|k| Glyph {
+                    index: 24 - k * 2,
+                    x: 56.0 + k as f32 * 8.0,
+                }),
+            );
+        let m = VisualMap::from_glyphs(glyphs, 152.0, text.len()).with_levels(text);
+        for x in [4.0, 20.0, 50.0] {
+            let offset = m.index_for_x(x);
+            assert!(
+                (26..=33).contains(&offset),
+                "click at x={x} landed at offset {offset}, outside the Latin word"
+            );
+        }
+    }
+
+    #[test]
     fn arabic_paragraph_ending_in_digits_keeps_caret_at_the_visual_left() {
         // "مرحبا 2026": Arabic runs right-to-left, the trailing digits form
         // an embedded LTR run to its left. The caret after the digits (the

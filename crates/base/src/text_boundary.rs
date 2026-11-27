@@ -67,7 +67,15 @@ pub(crate) fn word_range_from_chars(
 }
 
 pub(crate) fn word_range_at(text: &str, offset: usize) -> Option<Range<usize>> {
-    let offset = clip_offset_left(text, offset);
+    let mut offset = clip_offset_left(text, offset);
+    if offset == text.len() {
+        // Click at the line end: select the word before it (the trailing
+        // Latin/number run of an RTL line ends here).
+        offset = text[..offset]
+            .chars()
+            .next_back()
+            .map_or(0, |char| offset - char.len_utf8());
+    }
     let character = text[offset..].chars().next()?;
     let end = offset + character.len_utf8();
     Some(word_range_from_chars(
@@ -111,5 +119,15 @@ mod tests {
     fn double_click_still_selects_latin_words() {
         assert_eq!(word_range_at("hello world", 2), Some(0..5));
         assert_eq!(word_range_at("hello world", 8), Some(6..11));
+    }
+
+    #[test]
+    fn double_click_selects_latin_word_inside_rtl_text() {
+        // "تجربة العربية english": the Latin word starts at byte 26.
+        let text = "تجربة العربية english";
+        assert_eq!(word_range_at(text, 28), Some(26..33));
+        assert_eq!(word_range_at(text, 13), Some(11..25));
+        // Clicking past the last glyph must still select "english".
+        assert_eq!(word_range_at(text, text.len()), Some(26..33));
     }
 }

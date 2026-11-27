@@ -77,7 +77,18 @@ impl TextSelector {
     ///
     /// Returns the start and end offsets of the selected word.
     pub(crate) fn word_range(text: &Rope, offset: usize) -> Option<Range<usize>> {
-        let offset = text.clip_offset(offset, Bias::Left);
+        let mut offset = text.clip_offset(offset, Bias::Left);
+        // A click at the very end of the line has no character at that byte
+        // offset. In RTL paragraphs the trailing LTR run (a Latin word or a
+        // number) sits at the visual left, so its last glyph maps here. Step
+        // back onto the preceding character instead of declining to select.
+        if offset == text.len() {
+            offset = text
+                .chars_at(offset)
+                .reversed()
+                .next()
+                .map_or(0, |char| offset - char.len_utf8());
+        }
         let Some(char) = text.char_at(offset) else {
             return None;
         };
