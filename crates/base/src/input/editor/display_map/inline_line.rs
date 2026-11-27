@@ -55,7 +55,30 @@ impl InputLine {
             content: Content::Inline(Vec::new()),
         }
     }
+    /// Godot-style visual/logical map for this row.
+    ///
+    /// GPUI's `LineLayout` lookups assume a glyph's logical byte index and its
+    /// x rise together. In an RTL run glyphs are stored in visual order, so
+    /// that assumption breaks the caret, selection and click mapping. The
+    /// `gpui-bidi` map keeps both orders and gets direction from UAX #9 levels,
+    /// which is correct even at run edges. Pure LTR rows keep GPUI's cheaper
+    /// path.
+    #[cfg(feature = "gpui-pre")]
+    fn bidi_map(&self) -> Option<gpui_bidi::VisualMap> {
+        match &self.content {
+            Content::Text(line) => {
+                let map = gpui_bidi::shaped::map_of(&**line, self.len);
+                map.is_bidi().then_some(map)
+            }
+            Content::Inline(_) => None,
+        }
+    }
+
     pub(crate) fn x_for_index(&self, ix: usize) -> Pixels {
+        #[cfg(feature = "gpui-pre")]
+        if let Some(map) = self.bidi_map() {
+            return px(map.x_for_index(ix));
+        }
         match &self.content {
             Content::Text(line) => line.x_for_index(ix),
             Content::Inline(fragments) => {
@@ -64,7 +87,20 @@ impl InputLine {
                         return f.x
                             + f.text.as_ref().map_or(
                                 if ix <= f.range.start { px(0.) } else { f.width },
-                                |line| line.x_for_index(ix.saturating_sub(f.range.start)),
+                                |line| {
+                                    let local = ix.saturating_sub(f.range.start);
+                                    #[cfg(feature = "gpui-pre")]
+                                    {
+                                        let map = gpui_bidi::shaped::map_of(
+                                            line,
+                                            f.range.end - f.range.start,
+                                        );
+                                        if map.is_bidi() {
+                                            return px(map.x_for_index(local));
+                                        }
+                                    }
+                                    line.x_for_index(local)
+                                },
                             );
                     }
                 }
@@ -73,6 +109,10 @@ impl InputLine {
         }
     }
     pub(crate) fn closest_index_for_x(&self, x: Pixels) -> usize {
+        #[cfg(feature = "gpui-pre")]
+        if let Some(map) = self.bidi_map() {
+            return map.index_for_x(f32::from(x));
+        }
         match &self.content {
             Content::Text(line) => line.closest_index_for_x(x),
             Content::Inline(fragments) => {
@@ -84,7 +124,20 @@ impl InputLine {
                             } else {
                                 f.range.end
                             },
-                            |line| f.range.start + line.closest_index_for_x(x - f.x),
+                            |line| {
+                                #[cfg(feature = "gpui-pre")]
+                                {
+                                    let map = gpui_bidi::shaped::map_of(
+                                        line,
+                                        f.range.end - f.range.start,
+                                    );
+                                    if map.is_bidi() {
+                                        return f.range.start
+                                            + map.index_for_x(f32::from(x - f.x));
+                                    }
+                                }
+                                f.range.start + line.closest_index_for_x(x - f.x)
+                            },
                         );
                     }
                 }
@@ -93,6 +146,10 @@ impl InputLine {
         }
     }
     pub(crate) fn index_for_x(&self, x: Pixels) -> Option<usize> {
+        #[cfg(feature = "gpui-pre")]
+        if let Some(map) = self.bidi_map() {
+            return Some(map.index_for_x(f32::from(x)));
+        }
         match &self.content {
             Content::Text(line) => line.index_for_x(x),
             Content::Inline(_) => {

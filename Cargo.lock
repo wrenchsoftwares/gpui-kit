@@ -3754,6 +3754,7 @@ dependencies = [
  "data-url",
  "futures",
  "gpui-base",
+ "gpui-bidi",
  "gpui-fast",
  "gpui-fast-platform",
  "gpui-pre",
@@ -3823,6 +3824,14 @@ dependencies = [
  "syntect",
  "tracing-wasm",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "gpui-bidi"
+version = "0.1.2"
+dependencies = [
+ "gpui-pre",
+ "unicode-bidi",
 ]
 
 [[package]]

@@ -28,7 +28,7 @@ harness = false
 default = ["gpui-pre"]
 # The default engine, Zed's GPUI through the `gpui-pre` crates. Turn default
 # features off and enable `gpui-fast` instead to build without it.
-gpui-pre = ["dep:gpui"]
+gpui-pre = ["dep:gpui", "dep:gpui-bidi"]
 gpui-fast = ["dep:gpui-fast"]
 decimal = ["dep:rust_decimal"]
 test-support = ["gpui?/test-support", "gpui-fast?/test-support", "dep:image"]
@@ -40,6 +40,7 @@ aho-corasick = "1.1.3"
 data-url = "0.3"
 futures = "0.3"
 gpui = { workspace = true, optional = true }
+gpui-bidi = { workspace = true, optional = true }
 gpui-fast = { workspace = true, optional = true }
 # test_support uses only image buffers (RgbaImage, Frame), which need no codec. The
 # default formats would add an AV1 encoder (rav1e) to every test-support build.
