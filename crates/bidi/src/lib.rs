@@ -277,10 +277,18 @@ impl VisualMap {
         self.rects_for_range(range)
     }
 
-    /// Whether any glyph sits out of logical order — i.e. the line contains
-    /// right-to-left text. A pure-LTR line answers `false`, and callers can
-    /// use that to skip straight to gpui's own (cheaper) lookups.
+    /// Whether the line contains right-to-left text. A pure-LTR line answers
+    /// `false`, so callers can skip straight to gpui's cheaper lookups. The
+    /// UAX #9 levels are authoritative: a single RTL glyph has no descending
+    /// neighbour, so geometry alone would miss it.
     pub fn is_bidi(&self) -> bool {
+        // Geometry alone cannot detect a single RTL glyph: there is no pair
+        // of glyphs whose indices descend. The UAX #9 levels can, and a lone
+        // Arabic/Hebrew character is exactly the case where GPUI's monotonic
+        // lookup is wrong.
+        if let Some(levels) = &self.levels {
+            return levels.iter().any(|&level| level % 2 == 1);
+        }
         self.glyphs.windows(2).any(|w| w[0].index > w[1].index)
     }
 
@@ -907,6 +915,7 @@ mod tests {
         let text = "م";
         let m = VisualMap::from_glyphs([Glyph { index: 0, x: 0.0 }], 10.0, text.len())
             .with_levels(text);
+        assert!(m.is_bidi(), "one Arabic glyph is still bidi");
         assert_eq!(m.x_for_index(0), 10.0, "before the letter: right edge");
         assert_eq!(m.x_for_index(text.len()), 0.0, "after the letter: left edge");
         assert_eq!(
